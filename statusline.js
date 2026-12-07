@@ -224,7 +224,7 @@ function render(input) {
   }
   if (conf.SHOW_COMMANDS || conf.SHOW_VERSION) {
     out += sep;
-    if (conf.SHOW_VERSION) out += `${GR}v1.0.32${R}`;
+    if (conf.SHOW_VERSION) out += `${GR}v1.1.0${R}`;
     if (conf.SHOW_VERSION && conf.SHOW_COMMANDS) out += ` ${GR}|${R} `;
     if (conf.SHOW_COMMANDS) out += `${D}${GR}${L.set}: npx cc-statusbar${R}`;
   }
@@ -273,6 +273,9 @@ function startRefresh(dlPath) {
       fs.unlinkSync(LOCK);
       fd = fs.openSync(LOCK, 'wx');
     }
+    // statusline.ps1 (--shell powershell) reads the start time from the lock, so
+    // sessions still on the PowerShell command respect a refresh started here.
+    fs.writeSync(fd, String(nowSec()));
     fs.closeSync(fd);
     spawn(process.execPath, [__filename, '--refresh', dlPath],
       { detached: true, stdio: 'ignore', windowsHide: true }).unref();
