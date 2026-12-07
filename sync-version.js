@@ -23,3 +23,16 @@ for (const [file, pattern] of files) {
     console.log(`Updated ${file} to ${v}`);
   }
 }
+
+// Runs as prepublishOnly, so stop the publish if a packed file has CRLF line
+// endings: 1.1.0 went out from a Windows checkout with a CRLF statusline.sh that
+// bash cannot run. .gitattributes keeps checkouts LF; this catches anything else.
+const crlf = pkg.files.filter(f => {
+  const p = path.join(__dirname, f);
+  return fs.existsSync(p) && fs.readFileSync(p).includes('\r\n');
+});
+if (crlf.length) {
+  console.error(`CRLF line endings in ${crlf.join(', ')}. Convert them to LF before publishing`
+    + ' (on a clean tree: git rm -r --cached -q . then git reset --hard).');
+  process.exit(1);
+}
