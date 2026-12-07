@@ -123,8 +123,10 @@ All commands work with `npx cc-statusbar ...` too if you prefer not to install g
 ## Requirements
 
 - Claude Code CLI
-- bash (WSL or native)
+- bash (WSL or native), or node on Windows
 - No external dependencies (no jq)
+
+On Windows the status line runs `statusline.js` with node, which starts about ten times faster than Windows PowerShell. `cc-statusbar install --shell powershell` keeps the old `statusline.ps1`. The bar refreshes every 5 seconds (`refreshInterval`) besides updating on each message; the DevLauncher service line is checked at most every 25 seconds.
 
 ## License
 

@@ -26,6 +26,7 @@ function addTarget(home, shellType) {
     claudeDir: path.join(home, '.claude'),
     scriptDest: path.join(home, '.claude', 'statusline.sh'),
     scriptPsDest: path.join(home, '.claude', 'statusline.ps1'),
+    scriptJsDest: path.join(home, '.claude', 'statusline.js'),
     helperPsDest: path.join(home, '.claude', 'devlauncher-cache-refresh.ps1'),
     confDest: path.join(home, '.claude', 'statusline.conf'),
     settingsPath: path.join(home, '.claude', 'settings.json'),
@@ -64,6 +65,7 @@ if (targets.length === 0) {
 
 const scriptSrc = path.join(__dirname, 'statusline.sh');
 const scriptPsSrc = path.join(__dirname, 'statusline.ps1');
+const scriptJsSrc = path.join(__dirname, 'statusline.js');
 const helperPsSrc = path.join(__dirname, 'devlauncher-cache-refresh.ps1');
 const confSrc = path.join(__dirname, 'statusline.conf.example');
 
@@ -93,6 +95,10 @@ function installTo(t) {
     fs.copyFileSync(helperPsSrc, t.helperPsDest);
     console.log(`  devlauncher-cache-refresh.ps1 -> ${t.helperPsDest}`);
   }
+  if (t.shellType === 'powershell') {
+    fs.copyFileSync(scriptJsSrc, t.scriptJsDest);
+    console.log(`  statusline.js -> ${t.scriptJsDest}`);
+  }
 
   if (!fs.existsSync(t.confDest)) {
     // Write conf with UTF-8 BOM so PowerShell reads unicode correctly
@@ -113,6 +119,11 @@ function installTo(t) {
   let shellCmd;
   if (actualShell === 'bash') {
     shellCmd = `bash ~/.claude/statusline.sh`;
+  } else if (shellArg !== 'powershell') {
+    // Windows default: node. One Windows PowerShell 5.1 start costs ~0.5 s CPU
+    // against ~0.05 s for node, and the command runs per session on every poll.
+    // Forward slashes work whether Claude Code runs the command through bash or cmd.
+    shellCmd = `node "${t.scriptJsDest.replace(/\\/g, '/')}"`;
   } else {
     // Use Windows-style path for PowerShell
     const winPath = t.scriptPsDest.replace(/\\/g, '\\\\');
@@ -125,24 +136,34 @@ function installTo(t) {
 
   // Polling: refreshInterval re-runs the command on a fixed timer so the bar
   // also updates during idle periods (after /compact, before first message, etc.)
-  const POLL_SECONDS = 2;
+  // It used to be forced to 2 s while Windows ran PowerShell (~0.5 s CPU, 86 MB per
+  // tick), which with several sessions left open for days kept cores busy and piled
+  // up processes once memory ran short. node costs ~0.05 s and 16 MB per tick, so
+  // 5 s keeps the bar live cheaply. Old 1-2 s values move to 5 s, a longer interval
+  // chosen by the user is kept.
+  const POLL_SECONDS = 5;
   const existingCmd = settings.statusLine && settings.statusLine.command;
-  const isOurs = existingCmd && (existingCmd.includes('statusline.sh') || existingCmd.includes('statusline.ps1'));
+  const isOurs = existingCmd && /statusline\.(sh|ps1|js)/.test(existingCmd);
+  const cur = isOurs && settings.statusLine.refreshInterval;
+  const interval = cur && cur > 3 ? cur : POLL_SECONDS;
+  // Windows installs that run statusline.ps1 move to the node script (see shellCmd)
+  // unless --shell powershell asks for the PowerShell one.
+  const movesToNode = isOurs && t.shellType === 'powershell' && !shellArg
+    && existingCmd.includes('statusline.ps1');
   // Older installs wrote the PowerShell command without -InputFormat None, which
   // breaks any session whose title contains non-ASCII characters. Those have to be
   // rewritten on upgrade instead of being kept as-is.
   const needsInputFormatFix = isOurs
     && existingCmd.includes('statusline.ps1')
     && !/-InputFormat\s+None/i.test(existingCmd);
-  if (isOurs && !shellArg && !needsInputFormatFix) {
-    // Keep existing command, but ensure polling is on (older installs may lack it or have a long interval)
-    const cur = settings.statusLine.refreshInterval;
-    if (!cur || cur > 3) settings.statusLine.refreshInterval = POLL_SECONDS;
-    console.log(`  settings.json: keeping "${existingCmd}" (refreshInterval=${settings.statusLine.refreshInterval}s)`);
+  if (isOurs && !shellArg && !movesToNode && !needsInputFormatFix) {
+    settings.statusLine.refreshInterval = interval;
+    console.log(`  settings.json: keeping "${existingCmd}" (refreshInterval=${interval}s)`);
   } else {
-    if (needsInputFormatFix) console.log('  settings.json: upgrading command (adding -InputFormat None)');
-    settings.statusLine = { type: 'command', command: shellCmd, refreshInterval: POLL_SECONDS };
-    console.log(`  settings.json: command = "${shellCmd}" (refreshInterval=${POLL_SECONDS}s)`);
+    if (movesToNode) console.log('  settings.json: switching statusline.ps1 to statusline.js (node)');
+    else if (needsInputFormatFix) console.log('  settings.json: upgrading command (adding -InputFormat None)');
+    settings.statusLine = { type: 'command', command: shellCmd, refreshInterval: interval };
+    console.log(`  settings.json: command = "${shellCmd}" (refreshInterval=${interval}s)`);
   }
 
   fs.writeFileSync(t.settingsPath, JSON.stringify(settings, null, 2) + '\n');
@@ -158,6 +179,7 @@ function uninstall() {
   for (const t of targets) {
     if (fs.existsSync(t.scriptDest)) fs.unlinkSync(t.scriptDest);
     if (fs.existsSync(t.scriptPsDest)) fs.unlinkSync(t.scriptPsDest);
+    if (fs.existsSync(t.scriptJsDest)) fs.unlinkSync(t.scriptJsDest);
     if (fs.existsSync(t.helperPsDest)) fs.unlinkSync(t.helperPsDest);
     if (fs.existsSync(t.settingsPath)) {
       try {
@@ -183,7 +205,7 @@ Usage:
 
 Flags:
   --shell bash         Force bash command
-  --shell powershell   Force powershell command
+  --shell powershell   Force powershell command (Windows default is node)
 
 Repo: https://github.com/DreamingStrawberry/claude-code-statusline`);
 }

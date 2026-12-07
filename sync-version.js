@@ -9,6 +9,7 @@ const v = `v${pkg.version}`;
 const files = [
   ['statusline.sh', /v\d+\.\d+\.\d+/g],
   ['statusline.ps1', /v\d+\.\d+\.\d+/g],
+  ['statusline.js', /v\d+\.\d+\.\d+/g],
   ['config-ui.js', /v\d+\.\d+\.\d+/g],
 ];
 

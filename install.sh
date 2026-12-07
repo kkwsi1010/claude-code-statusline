@@ -9,4 +9,4 @@ chmod +x "$DEST/statusline.sh"
 echo "Installed to $DEST/statusline.sh"
 echo "Edit $DEST/statusline.conf to customize."
 echo "Add to $DEST/settings.json:"
-echo '  { "statusLine": { "type": "command", "command": "bash ~/.claude/statusline.sh", "refreshInterval": 1 } }'
+echo '  { "statusLine": { "type": "command", "command": "bash ~/.claude/statusline.sh", "refreshInterval": 5 } }'
