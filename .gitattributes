@@ -1,0 +1,4 @@
+# npm packs the working tree, not git blobs. With core.autocrlf=true a Windows
+# checkout turns these files into CRLF, and statusline.sh then dies under bash
+# ($'\r': command not found). That shipped in 1.1.0. Keep LF on every checkout.
+* text=auto eol=lf
