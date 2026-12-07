@@ -128,6 +128,8 @@ All commands work with `npx cc-statusbar ...` too if you prefer not to install g
 
 On Windows the status line runs `statusline.js` with node, which starts about ten times faster than Windows PowerShell. `cc-statusbar install --shell powershell` keeps the old `statusline.ps1`. The bar refreshes every 5 seconds (`refreshInterval`) besides updating on each message; the DevLauncher service line is checked at most every 25 seconds.
 
+To change the refresh interval, open `npx cc-statusbar` and go to **Refresh interval**: ← → picks real-time (1 s), 2, 5, 10, 30 or 60 seconds, and Enter lets you type any value from 1 to 3600. Below it the settings screen shows the estimated cost of that choice (runs per hour, CPU time, share of one core for one and for five open sessions). The choice is written to `settings.json` and kept as `REFRESH_INTERVAL` in `statusline.conf`, so the daily auto update does not reset it.
+
 ## License
 
 [MIT](LICENSE)
