@@ -224,7 +224,7 @@ function render(input) {
   }
   if (conf.SHOW_COMMANDS || conf.SHOW_VERSION) {
     out += sep;
-    if (conf.SHOW_VERSION) out += `${GR}v1.1.0${R}`;
+    if (conf.SHOW_VERSION) out += `${GR}v1.2.0${R}`;
     if (conf.SHOW_VERSION && conf.SHOW_COMMANDS) out += ` ${GR}|${R} `;
     if (conf.SHOW_COMMANDS) out += `${D}${GR}${L.set}: npx cc-statusbar${R}`;
   }

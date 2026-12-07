@@ -7,6 +7,7 @@ const path = require('path');
 
 const home = process.env.HOME || process.env.USERPROFILE;
 const confPath = path.join(home, '.claude', 'statusline.conf');
+const settingsPath = path.join(home, '.claude', 'settings.json');
 
 // ─── ANSI ───
 const ESC = '\x1b[';
@@ -25,7 +26,16 @@ const LANGUAGES = [
            h5limit: '5-hour rate limit', d7limit: '7-day rate limit', sessionCost: 'Session cost (API)',
            lang: 'Language', hint: 'Settings hint', barStyle: 'Bar style', barWidth: 'Bar width (4-20)',
            reset: 'Reset all to defaults', nav: 'Navigate', toggle: 'Toggle', adjust: 'Adjust', exit: 'Exit',
-           saved: 'Changes are saved instantly.', resetDone: 'Reset to defaults!', enterSelect: 'Enter to select' }},
+           saved: 'Changes are saved instantly.', resetDone: 'Reset to defaults!', enterSelect: 'Enter to select',
+           refreshHdr: 'Refresh', refresh: 'Refresh interval', realtime: 'Real-time', custom: 'custom',
+           sec: n => `${n} s`, dur: s => s < 60 ? `${Math.round(s)} s` : `${(s / 60).toFixed(1)} min`,
+           refreshHint: '← → presets · Enter custom', customHint: 'type 1-3600, Enter save, Esc cancel',
+           cost1: o => `Est. cost (1 session, ${o.rt}): ${o.runs} runs/h · CPU ${o.cpu}/h · ${o.pct}% of a core`,
+           cost2: o => `5 sessions: ${o.pct5}% of a core · ${o.mb} MB briefly per run`,
+           eventNote: 'New messages, /compact and mode changes refresh it right away too.',
+           notInstalled: 'Saved. Applied when the status line is installed (npx cc-statusbar install).',
+           badSettings: 'Could not read settings.json, refreshInterval not written.',
+           badInput: 'Enter a whole number from 1 to 3600.' }},
   { code: 'ko', label: '한국어',
     ctx: '컨텍스트', h5: '5시간', d7: '7일', cost: '비용', svc: '서비스', settings: '설정',
     tui: { title: '설정', display: '표시 항목', usage: '사용량 & 한도', ui: 'UI & 도움말', bar: '바 모양',
@@ -33,7 +43,16 @@ const LANGUAGES = [
            h5limit: '5시간 사용 한도', d7limit: '7일 사용 한도', sessionCost: '세션 비용 (API)',
            lang: '언어', hint: '설정 힌트 표시', barStyle: '바 스타일', barWidth: '바 너비 (4-20)',
            reset: '모두 기본값으로 초기화', nav: '이동', toggle: '전환', adjust: '조절', exit: '나가기',
-           saved: '변경사항이 즉시 저장됩니다.', resetDone: '기본값으로 초기화됨!', enterSelect: 'Enter로 선택' }},
+           saved: '변경사항이 즉시 저장됩니다.', resetDone: '기본값으로 초기화됨!', enterSelect: 'Enter로 선택',
+           refreshHdr: '갱신', refresh: '갱신 주기', realtime: '실시간', custom: '직접 입력',
+           sec: n => `${n}초`, dur: s => s < 60 ? `${Math.round(s)}초` : `${(s / 60).toFixed(1)}분`,
+           refreshHint: '← → 고르기 · Enter 직접 입력', customHint: '1-3600 입력, Enter 저장, Esc 취소',
+           cost1: o => `예상 비용 (세션 1개, ${o.rt}): 시간당 ${o.runs}회 실행, CPU ${o.cpu} · 코어의 ${o.pct}%`,
+           cost2: o => `세션 5개면 코어의 ${o.pct5}% · 실행할 때마다 잠깐 ${o.mb}MB`,
+           eventNote: '메시지·/compact·모드 변경 때는 주기와 상관없이 바로 갱신됩니다.',
+           notInstalled: '저장됨. 상태줄을 설치할 때 적용됩니다 (npx cc-statusbar install).',
+           badSettings: 'settings.json을 읽지 못해 반영하지 못했습니다.',
+           badInput: '1에서 3600 사이 정수를 입력하세요.' }},
   { code: 'ja', label: '日本語',
     ctx: 'ctx', h5: '5h', d7: '7d', cost: 'cost', svc: 'svc', settings: '設定',
     tui: { title: '設定', display: '表示項目', usage: '使用量と制限', ui: 'UIとヘルプ', bar: 'バーの外観',
@@ -113,7 +132,70 @@ const STYLES = {
 // ─── Config items (rebuilt on language change) ───
 function t() {
   const lang = LANGUAGES.find(l => l.code === (values ? values.LANGUAGE : 'en')) || LANGUAGES[0];
-  return lang.tui;
+  return { ...LANGUAGES[0].tui, ...lang.tui };   // strings a language lacks fall back to English
+}
+
+// ─── Refresh interval ───
+// Claude Code re-runs the status command every statusLine.refreshInterval seconds
+// (minimum 1) on top of its own updates (new message, /compact, mode change). The
+// value lives in settings.json. REFRESH_INTERVAL in statusline.conf remembers the
+// choice, because the daily auto update reruns `cc-statusbar install`, which would
+// otherwise move 1-3 s back to the default.
+const PRESETS = [1, 2, 5, 10, 30, 60];
+const DEFAULT_INTERVAL = 5;   // POLL_SECONDS in cli.js
+const MAX_INTERVAL = 3600;
+// CPU seconds and peak memory of one run, measured 2026-12 on a Windows 11 laptop:
+// statusline.js under node, statusline.ps1 under Windows PowerShell 5.1, statusline.sh
+// under bash in WSL Ubuntu. Other machines differ, which is why the UI says "Est.".
+const RUN_COST = {
+  node:       { name: 'node',       cpu: 0.05, mb: 16 },
+  powershell: { name: 'PowerShell', cpu: 0.57, mb: 86 },
+  bash:       { name: 'bash',       cpu: 0.02, mb: 4 },
+};
+
+function readSettings() {
+  if (!fs.existsSync(settingsPath)) return {};
+  try { return JSON.parse(fs.readFileSync(settingsPath, 'utf8').replace(/^﻿/, '')); }
+  catch (e) { return null; }   // unreadable: never write it back
+}
+
+function ourStatusLine(s) {
+  const sl = s && s.statusLine;
+  return sl && typeof sl.command === 'string' && /statusline\.(sh|ps1|js)/.test(sl.command) ? sl : null;
+}
+
+// 'ok' | 'none' (no cc-statusbar status line yet, install applies the conf value) | 'bad'
+function applyInterval(n) {
+  const s = readSettings();
+  if (!s) return 'bad';
+  const sl = ourStatusLine(s);
+  if (!sl) return 'none';
+  sl.refreshInterval = n;
+  fs.writeFileSync(settingsPath, JSON.stringify(s, null, 2) + '\n');
+  return 'ok';
+}
+
+function currentInterval() {
+  const v = parseInt(values.REFRESH_INTERVAL, 10);
+  if (v >= 1) return v;
+  const sl = ourStatusLine(startSettings);
+  return sl && sl.refreshInterval >= 1 ? sl.refreshInterval : DEFAULT_INTERVAL;
+}
+
+function runCost() {
+  const sl = ourStatusLine(startSettings);
+  const cmd = sl ? sl.command : (process.platform === 'win32' ? 'statusline.js' : 'statusline.sh');
+  if (/statusline\.js/.test(cmd)) return RUN_COST.node;
+  if (/statusline\.ps1/.test(cmd)) return RUN_COST.powershell;
+  return RUN_COST.bash;
+}
+
+function setRefresh(n) {
+  values.REFRESH_INTERVAL = String(n);
+  autoSave();
+  const r = applyInterval(n);
+  if (r === 'none') showMsg(t().notInstalled, YELLOW);
+  else if (r === 'bad') showMsg(t().badSettings, RED);
 }
 
 function buildItems() {
@@ -131,9 +213,11 @@ function buildItems() {
     { key: '_hdr_ui', type: 'header', label: l.ui },
     { key: 'LANGUAGE', label: `🌐 ${l.lang}`, type: 'language', default: 'en' },
     { key: 'SHOW_COMMANDS', label: l.hint, type: 'bool', default: 'true' },
-    { key: 'SHOW_VERSION', label: 'Version (v1.1.0)', type: 'bool', default: 'true' },
+    { key: 'SHOW_VERSION', label: 'Version (v1.2.0)', type: 'bool', default: 'true' },
     { key: 'SHOW_EFFORT', label: 'Effort level (effort:max etc.)', type: 'bool', default: 'true' },
     { key: 'SHOW_FAST', label: 'Fast mode (fast:on)', type: 'bool', default: 'true' },
+    { key: '_hdr_refresh', type: 'header', label: l.refreshHdr },
+    { key: 'REFRESH_INTERVAL', label: l.refresh, type: 'interval' },
     { key: '_hdr_bar', type: 'header', label: l.bar },
     { key: 'BAR_STYLE', label: l.barStyle, type: 'select', options: Object.keys(STYLES), default: 'blocks' },
     { key: 'BAR_WIDTH', label: l.barWidth, type: 'number', min: 4, max: 20, default: '10' },
@@ -193,6 +277,10 @@ function save(v) {
   const all = buildItems();
   all.filter(i => i.type === 'bool').forEach(i => lines.push(`${i.key}=${v[i.key] || i.default}`));
   lines.push(`LANGUAGE=${v.LANGUAGE || 'en'}`);
+  if (v.REFRESH_INTERVAL) {
+    lines.push('', '# Refresh interval in seconds, also written to settings.json (kept by install)');
+    lines.push(`REFRESH_INTERVAL=${v.REFRESH_INTERVAL}`);
+  }
   lines.push('', '# Bar');
   all.filter(i => ['select', 'number'].includes(i.type)).forEach(i => lines.push(`${i.key}=${v[i.key] || i.default}`));
   lines.push('');
@@ -206,6 +294,9 @@ let message = '';
 let messageTimer = null;
 let subMenu = false;  // language sub-menu open
 let subCursor = 0;
+let editing = false;  // typing a custom refresh interval
+let editBuf = '';
+const startSettings = readSettings();
 
 function showMsg(msg, color = GREEN) {
   message = `${color}${msg}${R}`;
@@ -296,6 +387,27 @@ function render() {
       }
       editIdx++;
       continue;
+    } else if (item.type === 'interval') {
+      const n = currentInterval();
+      let shown;
+      if (editing && sel) shown = `${YELLOW}[${editBuf}_]${R} ${D}${l.customHint}${R}`;
+      else {
+        shown = `${YELLOW}${n === 1 ? `${l.realtime} (${l.sec(1)})` : PRESETS.includes(n) ? l.sec(n) : `${l.sec(n)} (${l.custom})`}${R}`;
+        if (sel) shown += ` ${D}${l.refreshHint}${R}`;
+      }
+      out += `${pre}${pad(item.label, 30)}${sel ? R + ' ' : ''}${shown}${sel ? ' ' + R : ''}\n`;
+      // Estimated cost of polling alone, for one open session and for five.
+      const rc = runCost();
+      const pct = rc.cpu / n * 100;
+      const fmt = p => p < 10 ? p.toFixed(1) : String(Math.round(p));
+      const color = pct < 2 ? GREEN : pct < 10 ? YELLOW : RED;
+      const o = { rt: rc.name, runs: Math.round(3600 / n), cpu: l.dur(rc.cpu * 3600 / n),
+                  pct: fmt(pct), pct5: fmt(pct * 5), mb: rc.mb };
+      out += `      ${GRAY}↳${R} ${color}${l.cost1(o)}${R}\n`;
+      out += `        ${color}${l.cost2(o)}${R}\n`;
+      if (sel) out += `        ${GRAY}${l.eventNote}${R}\n`;
+      editIdx++;
+      continue;
     } else if (item.type === 'action') {
       const actionPre = sel ? `${BG_BLUE}${WHITE}${B} ▸ ` : `  ${GRAY}`;
       out += `${actionPre}${item.label}${sel ? ' ' + R : R}\n`;
@@ -319,6 +431,19 @@ function render() {
 // ─── Input ───
 function handleKey(key) {
   const item = getEditable()[cursor];
+
+  // Typing a custom refresh interval
+  if (editing) {
+    if (/^[0-9]$/.test(key) && editBuf.length < 4) editBuf += key;
+    else if (key === '\x7f' || key === '\b') editBuf = editBuf.slice(0, -1);
+    else if (key === '\r') {
+      const n = parseInt(editBuf, 10);
+      if (n >= 1 && n <= MAX_INTERVAL) { editing = false; setRefresh(n); }
+      else showMsg(t().badInput, RED);
+    } else if (key === '\x1b') editing = false;
+    render();
+    return;
+  }
 
   // Sub-menu mode (language selection)
   if (subMenu) {
@@ -356,15 +481,22 @@ function handleKey(key) {
       const idx = LANGUAGES.findIndex(l => l.code === values[item.key]);
       subCursor = idx >= 0 ? idx : 0;
       subMenu = true;
+    } else if (item.type === 'interval') {
+      editing = true;
+      editBuf = '';
     } else if (item.type === 'action' && item.key === '_RESET') {
-      values = { ...DEFAULTS };
+      values = { ...DEFAULTS };   // no REFRESH_INTERVAL: install picks the default again
       autoSave();
+      applyInterval(DEFAULT_INTERVAL);
       showMsg(t().resetDone, YELLOW);
     }
   }
   // Right arrow
   else if (key === '\x1b[C') {
-    if (item.type === 'number') {
+    if (item.type === 'interval') {
+      const next = PRESETS.find(p => p > currentInterval());
+      if (next) setRefresh(next);
+    } else if (item.type === 'number') {
       const num = parseInt(values[item.key] || item.default);
       if (num < (item.max || 20)) {
         values[item.key] = String(num + 1);
@@ -378,7 +510,10 @@ function handleKey(key) {
   }
   // Left arrow
   else if (key === '\x1b[D') {
-    if (item.type === 'number') {
+    if (item.type === 'interval') {
+      const prev = PRESETS.filter(p => p < currentInterval()).pop();
+      if (prev) setRefresh(prev);
+    } else if (item.type === 'number') {
       const num = parseInt(values[item.key] || item.default);
       if (num > (item.min || 1)) {
         values[item.key] = String(num - 1);

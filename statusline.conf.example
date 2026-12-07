@@ -14,9 +14,12 @@ SHOW_VERSION=true
 SHOW_EFFORT=true
 SHOW_FAST=true
 
-# Polling refresh interval (configured in settings.json, not here).
-# Claude Code re-runs the status command every N seconds, even while idle
-# (after /compact, before the first message). Install sets refreshInterval=2.
+# Polling refresh interval in seconds. Claude Code re-runs the status command
+# every N seconds, even while idle, besides updating on each message. Pick it in
+# the settings UI (npx cc-statusbar), which shows the estimated CPU cost and
+# writes both this line and statusLine.refreshInterval in settings.json.
+# Without this line install uses 5.
+# REFRESH_INTERVAL=5
 
 # Bar style: "dots" (●○) or "blocks" (█░)
 BAR_STYLE=blocks

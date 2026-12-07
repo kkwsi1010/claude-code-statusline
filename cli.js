@@ -78,6 +78,14 @@ const cmd = process.argv[2];
 // ===================================================
 // Install to a single target
 // ===================================================
+function confInterval(confPath) {
+  try {
+    const m = /^REFRESH_INTERVAL=["']?(\d+)/m.exec(fs.readFileSync(confPath, 'utf8'));
+    const n = m ? parseInt(m[1], 10) : 0;
+    return n >= 1 && n <= 3600 ? n : 0;
+  } catch (e) { return 0; }
+}
+
 function installTo(t) {
   console.log(`\n[${t.shellType === 'bash' ? 'WSL/Linux' : 'Windows'}] Installing to ${t.home}`);
   if (!fs.existsSync(t.claudeDir)) fs.mkdirSync(t.claudeDir, { recursive: true });
@@ -145,7 +153,9 @@ function installTo(t) {
   const existingCmd = settings.statusLine && settings.statusLine.command;
   const isOurs = existingCmd && /statusline\.(sh|ps1|js)/.test(existingCmd);
   const cur = isOurs && settings.statusLine.refreshInterval;
-  const interval = cur && cur > 3 ? cur : POLL_SECONDS;
+  // An interval picked in the settings UI wins, 1-3 s included: it is saved as
+  // REFRESH_INTERVAL in statusline.conf, and the daily auto update reruns install.
+  const interval = confInterval(t.confDest) || (cur && cur > 3 ? cur : POLL_SECONDS);
   // Windows installs that run statusline.ps1 move to the node script (see shellCmd)
   // unless --shell powershell asks for the PowerShell one.
   const movesToNode = isOurs && t.shellType === 'powershell' && !shellArg
